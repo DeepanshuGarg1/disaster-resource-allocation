@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react"
 import { MapPin, Search, Layers, Route } from "lucide-react"
-import L from "leaflet"
-import "leaflet/dist/leaflet.css"
+import type L from "leaflet"
 import {
   DISTRICTS,
   DEPOTS,
@@ -44,6 +43,14 @@ export function DisasterMap({ onDistrictSelect, selectedDistrict }: Props) {
 
   useEffect(() => {
     if (!mapRef.current || mapInstanceRef.current) return
+
+    let cancelled = false
+
+    async function initMap() {
+      const L = (await import("leaflet")).default
+      await import("leaflet/dist/leaflet.css")
+
+      if (cancelled || !mapRef.current || mapInstanceRef.current) return
 
     const map = L.map(mapRef.current, {
       center: [22.5, 80],
@@ -208,10 +215,16 @@ export function DisasterMap({ onDistrictSelect, selectedDistrict }: Props) {
 
     mapInstanceRef.current = map
     setIsLoaded(true)
+    }
+
+    initMap()
 
     return () => {
-      map.remove()
-      mapInstanceRef.current = null
+      cancelled = true
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove()
+        mapInstanceRef.current = null
+      }
     }
   }, [getDemand, onDistrictSelect])
 
