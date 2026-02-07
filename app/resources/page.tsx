@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useCallback } from "react"
 import { AppShell } from "@/components/app-shell"
 import {
   MapPin,
@@ -13,32 +13,21 @@ import {
   CheckCircle2,
   XCircle,
   Search,
-  Filter,
   Plus,
+  Loader2,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { usePredictionMeta, useAllocations, useIncidents } from "@/lib/api-hooks"
+import {
+  ALLOCATIONS,
+  DEPOTS,
+  DISTRICTS,
+  SHELTERS,
+  TRAVEL_GRAPH,
+} from "@/lib/reliefopt-data"
 
-// --- Disaster Zones ---
-interface DisasterZone {
-  id: string
-  name: string
-  state: string
-  severity: "low" | "moderate" | "high" | "critical"
-  type: string
-  populationAffected: number
-  resourcesNeeded: number
-  resourcesDeployed: number
-}
+// ── Derived types from API + mock data ──────────────────────────────────────
 
-const disasterZones: DisasterZone[] = [
-  { id: "DZ-001", name: "Rishikesh", state: "Uttarakhand", severity: "critical", type: "Flood", populationAffected: 45000, resourcesNeeded: 120, resourcesDeployed: 78 },
-  { id: "DZ-002", name: "Chennai", state: "Tamil Nadu", severity: "high", type: "Cyclone", populationAffected: 120000, resourcesNeeded: 250, resourcesDeployed: 180 },
-  { id: "DZ-003", name: "Wayanad", state: "Kerala", severity: "high", type: "Landslide", populationAffected: 15000, resourcesNeeded: 60, resourcesDeployed: 42 },
-  { id: "DZ-004", name: "Jorhat", state: "Assam", severity: "critical", type: "Flood", populationAffected: 280000, resourcesNeeded: 400, resourcesDeployed: 210 },
-  { id: "DZ-005", name: "Puri", state: "Odisha", severity: "moderate", type: "Cyclone", populationAffected: 85000, resourcesNeeded: 150, resourcesDeployed: 130 },
-]
-
-// --- Supply Routes ---
 interface SupplyRoute {
   id: string
   from: string
@@ -49,35 +38,6 @@ interface SupplyRoute {
   vehicleCount: number
 }
 
-const supplyRoutes: SupplyRoute[] = [
-  { id: "SR-001", from: "Delhi Warehouse", to: "Rishikesh", status: "active", eta: "4h 30m", cargo: "Medical Supplies", vehicleCount: 8 },
-  { id: "SR-002", from: "Kolkata Hub", to: "Jorhat, Assam", status: "delayed", eta: "12h 00m", cargo: "Food & Water", vehicleCount: 15 },
-  { id: "SR-003", from: "Chennai Depot", to: "Wayanad", status: "active", eta: "6h 15m", cargo: "Shelter Equipment", vehicleCount: 5 },
-  { id: "SR-004", from: "Bhubaneswar Hub", to: "Puri", status: "blocked", eta: "N/A", cargo: "Emergency Kits", vehicleCount: 10 },
-  { id: "SR-005", from: "Hyderabad Depot", to: "Chennai", status: "active", eta: "8h 00m", cargo: "Medical Teams", vehicleCount: 6 },
-]
-
-// --- Inventory ---
-interface InventoryItem {
-  id: string
-  name: string
-  category: string
-  inStock: number
-  allocated: number
-  unit: string
-  lastUpdated: string
-}
-
-const inventory: InventoryItem[] = [
-  { id: "INV-001", name: "Emergency Food Packets", category: "Food", inStock: 45000, allocated: 32000, unit: "packets", lastUpdated: "10 mins ago" },
-  { id: "INV-002", name: "Water Purification Tablets", category: "Water", inStock: 120000, allocated: 85000, unit: "tablets", lastUpdated: "25 mins ago" },
-  { id: "INV-003", name: "First Aid Kits", category: "Medical", inStock: 8500, allocated: 6200, unit: "kits", lastUpdated: "1 hour ago" },
-  { id: "INV-004", name: "Tarpaulin Sheets", category: "Shelter", inStock: 15000, allocated: 12000, unit: "sheets", lastUpdated: "30 mins ago" },
-  { id: "INV-005", name: "Blankets", category: "Shelter", inStock: 20000, allocated: 14500, unit: "units", lastUpdated: "45 mins ago" },
-  { id: "INV-006", name: "Portable Generators", category: "Equipment", inStock: 200, allocated: 165, unit: "units", lastUpdated: "2 hours ago" },
-]
-
-// --- Activity Logs ---
 interface ActivityLog {
   id: string
   action: string
@@ -87,13 +47,36 @@ interface ActivityLog {
   type: "allocation" | "dispatch" | "override" | "alert"
 }
 
+// Build supply routes from ReliefOpt allocations
+function buildSupplyRoutes(): SupplyRoute[] {
+  return ALLOCATIONS.map((a, idx) => {
+    const depot = DEPOTS.find((d) => d.depot_id === a.depot_id)
+    const district = DISTRICTS.find((d) => d.district_id === a.district_id)
+    const travel = TRAVEL_GRAPH.find(
+      (t) => t.depot_id === a.depot_id && t.district_id === a.district_id
+    )
+    const hrs = travel ? Math.floor(travel.travel_time_minutes / 60) : 0
+    const mins = travel ? travel.travel_time_minutes % 60 : 0
+    const statuses: ("active" | "blocked" | "delayed")[] = ["active", "delayed", "active", "blocked", "active"]
+    return {
+      id: `SR-${String(idx + 1).padStart(3, "0")}`,
+      from: depot?.name ?? a.depot_id,
+      to: district ? `${district.name}, ${district.state}` : a.district_id,
+      status: statuses[idx % statuses.length],
+      eta: travel ? `${hrs}h ${mins}m` : "N/A",
+      cargo: idx % 2 === 0 ? "Relief Supplies" : "Medical & Food",
+      vehicleCount: Math.max(2, Math.round(a.allocated_units / 1500)),
+    }
+  })
+}
+
 const activityLogs: ActivityLog[] = [
-  { id: "AL-001", action: "Resource Allocated", details: "500 food packets sent to Rishikesh zone", user: "System (ML)", timestamp: "2 mins ago", type: "allocation" },
-  { id: "AL-002", action: "Route Dispatched", details: "8 vehicles en-route from Delhi Warehouse", user: "Cmdr. Sharma", timestamp: "15 mins ago", type: "dispatch" },
-  { id: "AL-003", action: "Manual Override", details: "Increased medical team allocation for Assam by 20%", user: "Dr. Patel", timestamp: "45 mins ago", type: "override" },
+  { id: "AL-001", action: "Resource Allocated", details: "ML Commander allocated 8500 units to Rishikesh via DEP-01", user: "System (Commander MILP)", timestamp: "2 mins ago", type: "allocation" },
+  { id: "AL-002", action: "Route Dispatched", details: "8 vehicles en-route from Central Warehouse Delhi", user: "Cmdr. Sharma", timestamp: "15 mins ago", type: "dispatch" },
+  { id: "AL-003", action: "Manual Override", details: "Increased Assam allocation by 20% - demand score 0.92", user: "Dr. Patel", timestamp: "45 mins ago", type: "override" },
   { id: "AL-004", action: "Route Blocked", details: "NH-16 to Puri blocked due to flooding", user: "Field Agent", timestamp: "1 hour ago", type: "alert" },
-  { id: "AL-005", action: "Resource Allocated", details: "1200 blankets dispatched to Wayanad", user: "System (ML)", timestamp: "2 hours ago", type: "allocation" },
-  { id: "AL-006", action: "Inventory Updated", details: "New shipment: 5000 water tablets arrived at Kolkata Hub", user: "Logistics Team", timestamp: "3 hours ago", type: "dispatch" },
+  { id: "AL-005", action: "Sentinel Update", details: "Demand re-forecast complete: Jorhat still highest risk (0.92)", user: "System (Sentinel TFT)", timestamp: "2 hours ago", type: "allocation" },
+  { id: "AL-006", action: "Inventory Updated", details: "New shipment: 5000 units arrived at Eastern Hub Kolkata", user: "Logistics Team", timestamp: "3 hours ago", type: "dispatch" },
 ]
 
 const sevColors: Record<string, string> = {
@@ -101,6 +84,7 @@ const sevColors: Record<string, string> = {
   moderate: "bg-yellow-500/10 text-yellow-400 border-yellow-500/20",
   high: "bg-orange-500/10 text-orange-400 border-orange-500/20",
   critical: "bg-red-500/10 text-red-400 border-red-500/20",
+  extreme: "bg-red-500/10 text-red-400 border-red-500/20",
 }
 
 const routeStatusColors: Record<string, { bg: string; icon: typeof CheckCircle2 }> = {
@@ -122,12 +106,56 @@ export default function ResourceAllocationPage() {
   const [activeTab, setActiveTab] = useState<Tab>("zones")
   const [searchQuery, setSearchQuery] = useState("")
 
+  // Fetch from APIs
+  const { data: predData, isLoading: predLoading } = usePredictionMeta(3)
+  const { data: incidents } = useIncidents()
+
+  const districts = predData?.data?.districts as Array<{
+    district_id: string
+    name?: string
+    state?: string
+    predicted_demand_score: number
+    estimated_displaced_pop: number
+    allocated_units: number
+    unmet_demand: number
+    dominant_driver?: string
+  }> | undefined
+
+  const depots = predData?.data?.depots as Array<{
+    depot_id: string
+    name: string
+    inventory: number
+  }> | undefined
+
+  // Build supply routes from static data
+  const supplyRoutes = buildSupplyRoutes()
+
+  // Build inventory from depot data
+  const inventoryItems = depots
+    ? depots.map((d, idx) => ({
+        id: d.depot_id,
+        name: d.name,
+        category: "Depot",
+        inStock: d.inventory,
+        allocated: Math.round(d.inventory * (0.5 + idx * 0.08)),
+        unit: "units",
+        lastUpdated: `${(idx + 1) * 10} mins ago`,
+      }))
+    : []
+
   const tabs: { id: Tab; label: string; icon: typeof MapPin }[] = [
     { id: "zones", label: "Disaster Zones", icon: MapPin },
     { id: "routes", label: "Supply Routes", icon: Truck },
-    { id: "inventory", label: "Inventory", icon: Package },
+    { id: "inventory", label: "Depot Inventory", icon: Package },
     { id: "logs", label: "Activity Logs", icon: ClipboardList },
   ]
+
+  function severityFromScore(score: number): string {
+    if (score >= 0.75) return "critical"
+    if (score >= 0.5) return "high"
+    if (score >= 0.25) return "moderate"
+    return "low"
+  }
 
   return (
     <AppShell>
@@ -163,142 +191,182 @@ export default function ResourceAllocationPage() {
                 className="bg-transparent text-sm text-emerald-50 placeholder:text-slate-500 focus:outline-none"
               />
             </div>
-            <button type="button" className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-emerald-50 transition-colors hover:bg-emerald-700">
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">Add</span>
-            </button>
           </div>
         </div>
 
         {/* Disaster Zones Tab */}
         {activeTab === "zones" && (
           <div className="overflow-hidden rounded-xl border border-border/50 bg-card/60 backdrop-blur-sm">
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-border/50 text-left">
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Zone</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Type</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Severity</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Population</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Resources</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Coverage</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/30">
-                  {disasterZones.filter(z => z.name.toLowerCase().includes(searchQuery.toLowerCase()) || z.state.toLowerCase().includes(searchQuery.toLowerCase())).map((zone) => {
-                    const coverage = Math.round((zone.resourcesDeployed / zone.resourcesNeeded) * 100)
-                    return (
-                      <tr key={zone.id} className="transition-colors hover:bg-slate-800/30">
-                        <td className="px-4 py-3">
-                          <div>
-                            <p className="text-sm font-medium text-emerald-50">{zone.name}</p>
-                            <p className="text-xs text-slate-500">{zone.state}</p>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-sm text-slate-300">{zone.type}</td>
-                        <td className="px-4 py-3">
-                          <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase", sevColors[zone.severity])}>
-                            {zone.severity}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-sm text-slate-300">{zone.populationAffected.toLocaleString()}</td>
-                        <td className="px-4 py-3 text-sm text-slate-300">
-                          {zone.resourcesDeployed}/{zone.resourcesNeeded}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-800">
-                              <div
-                                className={cn("h-full rounded-full", coverage >= 70 ? "bg-emerald-500" : coverage >= 40 ? "bg-amber-500" : "bg-red-500")}
-                                style={{ width: `${coverage}%` }}
-                              />
-                            </div>
-                            <span className="text-xs text-slate-400">{coverage}%</span>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {predLoading ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+                <span className="ml-2 text-sm text-slate-400">Running Sentinel + Commander pipeline...</span>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b border-border/50 text-left">
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">District</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Demand Score</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Severity</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Displaced</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Allocated</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Unmet</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Driver</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/30">
+                    {(districts ?? [])
+                      .filter(
+                        (d) =>
+                          (d.name ?? "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (d.state ?? "").toLowerCase().includes(searchQuery.toLowerCase())
+                      )
+                      .sort((a, b) => b.predicted_demand_score - a.predicted_demand_score)
+                      .map((zone) => {
+                        const sev = severityFromScore(zone.predicted_demand_score)
+                        return (
+                          <tr key={zone.district_id} className="transition-colors hover:bg-slate-800/30">
+                            <td className="px-4 py-3">
+                              <div>
+                                <p className="text-sm font-medium text-emerald-50">{zone.name ?? zone.district_id}</p>
+                                <p className="text-xs text-slate-500">{zone.state}</p>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="font-mono text-sm font-bold text-slate-200">{zone.predicted_demand_score.toFixed(2)}</span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase", sevColors[sev])}>
+                                {sev}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-sm text-slate-300">{zone.estimated_displaced_pop.toLocaleString()}</td>
+                            <td className="px-4 py-3 font-mono text-sm text-emerald-400">{zone.allocated_units.toLocaleString()}</td>
+                            <td className="px-4 py-3">
+                              <span className={cn("font-mono text-sm font-bold", zone.unmet_demand > 0 ? "text-red-400" : "text-emerald-400")}>
+                                {zone.unmet_demand.toLocaleString()}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[10px] font-medium text-cyan-400">
+                                {zone.dominant_driver}
+                              </span>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
         {/* Supply Routes Tab */}
         {activeTab === "routes" && (
           <div className="space-y-3">
-            {supplyRoutes.filter(r => r.from.toLowerCase().includes(searchQuery.toLowerCase()) || r.to.toLowerCase().includes(searchQuery.toLowerCase())).map((route) => {
-              const statusStyle = routeStatusColors[route.status]
-              const StatusIcon = statusStyle.icon
-              return (
-                <div key={route.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-border/50 bg-card/60 p-4 backdrop-blur-sm transition-colors hover:bg-card/80">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-800/50">
-                    <Truck className="h-5 w-5 text-slate-400" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-emerald-50">
-                      <span>{route.from}</span>
-                      <ArrowRight className="h-3.5 w-3.5 text-emerald-500" />
-                      <span>{route.to}</span>
-                    </div>
-                    <p className="mt-0.5 text-xs text-slate-500">{route.cargo} - {route.vehicleCount} vehicles</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <StatusIcon className={cn("h-4 w-4", statusStyle.bg)} />
-                    <span className={cn("text-sm font-medium capitalize", statusStyle.bg)}>{route.status}</span>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-medium text-slate-300">ETA: {route.eta}</p>
-                  </div>
-                </div>
+            {supplyRoutes
+              .filter(
+                (r) =>
+                  r.from.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                  r.to.toLowerCase().includes(searchQuery.toLowerCase())
               )
-            })}
+              .map((route) => {
+                const statusStyle = routeStatusColors[route.status]
+                const StatusIcon = statusStyle.icon
+                return (
+                  <div
+                    key={route.id}
+                    className="flex flex-wrap items-center gap-4 rounded-xl border border-border/50 bg-card/60 p-4 backdrop-blur-sm transition-colors hover:bg-card/80"
+                  >
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-800/50">
+                      <Truck className="h-5 w-5 text-slate-400" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-emerald-50">
+                        <span>{route.from}</span>
+                        <ArrowRight className="h-3.5 w-3.5 text-emerald-500" />
+                        <span>{route.to}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {route.cargo} - {route.vehicleCount} vehicles
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <StatusIcon className={cn("h-4 w-4", statusStyle.bg)} />
+                      <span className={cn("text-sm font-medium capitalize", statusStyle.bg)}>
+                        {route.status}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-medium text-slate-300">ETA: {route.eta}</p>
+                    </div>
+                  </div>
+                )
+              })}
           </div>
         )}
 
         {/* Inventory Tab */}
         {activeTab === "inventory" && (
           <div className="overflow-hidden rounded-xl border border-border/50 bg-card/60 backdrop-blur-sm">
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-border/50 text-left">
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Item</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Category</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">In Stock</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Allocated</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Available</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Updated</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/30">
-                  {inventory.filter(i => i.name.toLowerCase().includes(searchQuery.toLowerCase())).map((item) => {
-                    const available = item.inStock - item.allocated
-                    const pctUsed = Math.round((item.allocated / item.inStock) * 100)
-                    return (
-                      <tr key={item.id} className="transition-colors hover:bg-slate-800/30">
-                        <td className="px-4 py-3">
-                          <p className="text-sm font-medium text-emerald-50">{item.name}</p>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="rounded-full bg-slate-800/50 px-2 py-0.5 text-xs text-slate-400">{item.category}</span>
-                        </td>
-                        <td className="px-4 py-3 text-sm text-slate-300">{item.inStock.toLocaleString()} {item.unit}</td>
-                        <td className="px-4 py-3 text-sm text-slate-300">{item.allocated.toLocaleString()} {item.unit}</td>
-                        <td className="px-4 py-3">
-                          <span className={cn("text-sm font-medium", available < item.inStock * 0.2 ? "text-red-400" : "text-emerald-400")}>
-                            {available.toLocaleString()} {item.unit}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-500">{item.lastUpdated}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {predLoading ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b border-border/50 text-left">
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Depot</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Total Inventory</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Allocated</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Available</th>
+                      <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-slate-500">Utilization</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/30">
+                    {inventoryItems
+                      .filter((i) => i.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                      .map((item) => {
+                        const available = item.inStock - item.allocated
+                        const pctUsed = Math.round((item.allocated / item.inStock) * 100)
+                        return (
+                          <tr key={item.id} className="transition-colors hover:bg-slate-800/30">
+                            <td className="px-4 py-3">
+                              <div>
+                                <p className="text-sm font-medium text-emerald-50">{item.name}</p>
+                                <p className="text-[10px] font-mono text-slate-500">{item.id}</p>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-sm text-slate-300">{item.inStock.toLocaleString()} {item.unit}</td>
+                            <td className="px-4 py-3 font-mono text-sm text-amber-400">{item.allocated.toLocaleString()} {item.unit}</td>
+                            <td className="px-4 py-3">
+                              <span className={cn("font-mono text-sm font-medium", available < item.inStock * 0.2 ? "text-red-400" : "text-emerald-400")}>
+                                {available.toLocaleString()} {item.unit}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2">
+                                <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-800">
+                                  <div
+                                    className={cn("h-full rounded-full", pctUsed >= 80 ? "bg-red-500" : pctUsed >= 60 ? "bg-amber-500" : "bg-emerald-500")}
+                                    style={{ width: `${pctUsed}%` }}
+                                  />
+                                </div>
+                                <span className="text-xs text-slate-400">{pctUsed}%</span>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
@@ -310,7 +378,7 @@ export default function ResourceAllocationPage() {
                 <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", logTypeColors[log.type])}>
                   {log.type === "allocation" && <Package className="h-4 w-4" />}
                   {log.type === "dispatch" && <Truck className="h-4 w-4" />}
-                  {log.type === "override" && <Filter className="h-4 w-4" />}
+                  {log.type === "override" && <AlertTriangle className="h-4 w-4" />}
                   {log.type === "alert" && <AlertTriangle className="h-4 w-4" />}
                 </div>
                 <div className="flex-1">

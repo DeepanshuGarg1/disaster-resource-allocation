@@ -15,81 +15,16 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  Volume2,
+  Loader2,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useAlerts, broadcastAlert } from "@/lib/api-hooks"
 
-// --- Alert Channels ---
 const alertChannels = [
   { id: "sms", label: "SMS", icon: MessageSquare },
   { id: "voice", label: "Voice Call", icon: Phone },
   { id: "push", label: "Push Notification", icon: Smartphone },
   { id: "radio", label: "FM Radio", icon: Radio },
-]
-
-// --- Alert History ---
-interface AlertHistoryItem {
-  id: string
-  severity: "info" | "warning" | "critical" | "emergency"
-  message: string
-  region: string
-  channels: string[]
-  sentAt: string
-  status: "delivered" | "partial" | "failed"
-  recipientCount: number
-}
-
-const alertHistory: AlertHistoryItem[] = [
-  {
-    id: "ALT-001",
-    severity: "emergency",
-    message: "URGENT: Flash flood warning for Rishikesh. Evacuate to higher ground immediately. Emergency shelters open at Tapovan and Laxman Jhula.",
-    region: "Rishikesh, Uttarakhand",
-    channels: ["sms", "voice", "push", "radio"],
-    sentAt: "15 mins ago",
-    status: "delivered",
-    recipientCount: 45000,
-  },
-  {
-    id: "ALT-002",
-    severity: "critical",
-    message: "Cyclone Alert: Category 3 cyclone expected to make landfall in 36 hours. Secure loose objects and stock emergency supplies.",
-    region: "Chennai, Tamil Nadu",
-    channels: ["sms", "push"],
-    sentAt: "2 hours ago",
-    status: "delivered",
-    recipientCount: 120000,
-  },
-  {
-    id: "ALT-003",
-    severity: "warning",
-    message: "Landslide advisory for hill regions. Avoid travel on Wayanad-Kozhikode highway. Stay indoors during heavy rainfall.",
-    region: "Wayanad, Kerala",
-    channels: ["sms", "push"],
-    sentAt: "6 hours ago",
-    status: "partial",
-    recipientCount: 15000,
-  },
-  {
-    id: "ALT-004",
-    severity: "critical",
-    message: "Brahmaputra flood alert: Water levels 2.5m above danger mark. Evacuate low-lying areas immediately. Relief camps operational.",
-    region: "Jorhat, Assam",
-    channels: ["sms", "voice", "radio"],
-    sentAt: "12 hours ago",
-    status: "delivered",
-    recipientCount: 280000,
-  },
-  {
-    id: "ALT-005",
-    severity: "info",
-    message: "Air quality advisory: AQI in 'poor' category. Limit outdoor activities. Wear N95 masks if going outside.",
-    region: "Delhi NCR",
-    channels: ["push"],
-    sentAt: "1 day ago",
-    status: "delivered",
-    recipientCount: 500000,
-  },
 ]
 
 const severityOptions = ["Warning", "Critical", "Emergency"]
@@ -99,12 +34,25 @@ const sevBadgeColors: Record<string, string> = {
   warning: "bg-amber-500/10 text-amber-400 border-amber-500/20",
   critical: "bg-red-500/10 text-red-400 border-red-500/20",
   emergency: "bg-red-600/20 text-red-300 border-red-500/30",
+  Warning: "bg-amber-500/10 text-amber-400 border-amber-500/20",
+  Critical: "bg-red-500/10 text-red-400 border-red-500/20",
+  Emergency: "bg-red-600/20 text-red-300 border-red-500/30",
 }
 
 const statusIcons: Record<string, { icon: typeof CheckCircle2; color: string }> = {
   delivered: { icon: CheckCircle2, color: "text-emerald-400" },
   partial: { icon: AlertTriangle, color: "text-amber-400" },
   failed: { icon: XCircle, color: "text-red-400" },
+}
+
+function timeAgo(dateStr: string): string {
+  const diff = Date.now() - new Date(dateStr).getTime()
+  const mins = Math.floor(diff / 60_000)
+  if (mins < 1) return "Just now"
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
 }
 
 export default function AlertsPage() {
@@ -114,6 +62,10 @@ export default function AlertsPage() {
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
   const [isSending, setIsSending] = useState(false)
   const [sendSuccess, setSendSuccess] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
+
+  // Fetch alert history from API
+  const { data: alertHistory, isLoading: alertsLoading } = useAlerts()
 
   const toggleChannel = (id: string) => {
     setSelectedChannels((prev) =>
@@ -124,14 +76,25 @@ export default function AlertsPage() {
   const handleBroadcast = async () => {
     if (!message || !targetRegion || selectedChannels.length === 0) return
     setIsSending(true)
-    // Simulate API call
-    await new Promise((resolve) => setTimeout(resolve, 2000))
-    setIsSending(false)
-    setSendSuccess(true)
-    setTimeout(() => setSendSuccess(false), 3000)
-    setMessage("")
-    setTargetRegion("")
-    setSelectedChannels([])
+    setSendError(null)
+
+    try {
+      await broadcastAlert({
+        severity,
+        message,
+        targetRegion,
+        channels: selectedChannels,
+      })
+      setSendSuccess(true)
+      setTimeout(() => setSendSuccess(false), 3000)
+      setMessage("")
+      setTargetRegion("")
+      setSelectedChannels([])
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : "Failed to broadcast")
+    } finally {
+      setIsSending(false)
+    }
   }
 
   return (
@@ -156,7 +119,9 @@ export default function AlertsPage() {
                 className="w-full rounded-lg border border-border/50 bg-secondary/50 px-4 py-3 text-sm text-emerald-50 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
               >
                 {severityOptions.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
                 ))}
               </select>
             </div>
@@ -169,7 +134,7 @@ export default function AlertsPage() {
               <textarea
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Enter alert message for citizens... (supports Hindi, English)"
+                placeholder="Enter alert message for citizens..."
                 rows={4}
                 className="w-full resize-y rounded-lg border border-border/50 bg-secondary/50 px-4 py-3 text-sm text-emerald-50 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
               />
@@ -214,6 +179,11 @@ export default function AlertsPage() {
               </div>
             </div>
 
+            {/* Error message */}
+            {sendError && (
+              <p className="text-sm text-red-400">{sendError}</p>
+            )}
+
             {/* Broadcast Button */}
             <button
               type="button"
@@ -230,8 +200,8 @@ export default function AlertsPage() {
             >
               {isSending ? (
                 <>
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-red-200 border-t-transparent" />
-                  Broadcasting...
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Broadcasting via API...
                 </>
               ) : sendSuccess ? (
                 <>
@@ -255,18 +225,38 @@ export default function AlertsPage() {
               <Clock className="h-4 w-4 text-slate-400" />
               <h3 className="text-sm font-bold text-emerald-50">Alert History</h3>
             </div>
-            <span className="text-xs text-slate-500">{alertHistory.length} alerts sent</span>
+            {alertsLoading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+            ) : (
+              <span className="text-xs text-slate-500">
+                {(alertHistory as unknown[])?.length ?? 0} alerts sent
+              </span>
+            )}
           </div>
           <div className="divide-y divide-border/30">
-            {alertHistory.map((alert) => {
-              const statusData = statusIcons[alert.status]
+            {(alertHistory as Array<{
+              id: string
+              severity: string
+              message: string
+              region: string
+              channels: string[]
+              sentAt: string
+              status: string
+              recipientCount: number
+            }> | undefined)?.map((alert) => {
+              const statusData = statusIcons[alert.status] ?? statusIcons.delivered
               const StatusIcon = statusData.icon
               return (
                 <div key={alert.id} className="px-5 py-4 transition-colors hover:bg-slate-800/20">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase", sevBadgeColors[alert.severity])}>
+                        <span
+                          className={cn(
+                            "rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase",
+                            sevBadgeColors[alert.severity] ?? sevBadgeColors.warning
+                          )}
+                        >
                           {alert.severity}
                         </span>
                         <span className="flex items-center gap-1 text-[11px] text-slate-500">
@@ -275,14 +265,16 @@ export default function AlertsPage() {
                         </span>
                         <span className="flex items-center gap-1 text-[11px] text-slate-500">
                           <Clock className="h-3 w-3" />
-                          {alert.sentAt}
+                          {timeAgo(alert.sentAt)}
                         </span>
                       </div>
                       <p className="mt-2 text-sm text-slate-300">{alert.message}</p>
                       <div className="mt-2 flex flex-wrap items-center gap-3">
                         <div className="flex items-center gap-1.5">
                           <Users className="h-3 w-3 text-slate-500" />
-                          <span className="text-[11px] text-slate-500">{alert.recipientCount.toLocaleString()} recipients</span>
+                          <span className="text-[11px] text-slate-500">
+                            {alert.recipientCount.toLocaleString()} recipients
+                          </span>
                         </div>
                         <div className="flex items-center gap-1">
                           {alert.channels.map((ch) => {
@@ -299,12 +291,21 @@ export default function AlertsPage() {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <StatusIcon className={cn("h-4 w-4", statusData.color)} />
-                      <span className={cn("text-xs font-medium capitalize", statusData.color)}>{alert.status}</span>
+                      <span className={cn("text-xs font-medium capitalize", statusData.color)}>
+                        {alert.status}
+                      </span>
                     </div>
                   </div>
                 </div>
               )
             })}
+
+            {!alertsLoading && (!alertHistory || (alertHistory as unknown[]).length === 0) && (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <Bell className="h-8 w-8 text-slate-600" />
+                <p className="mt-2 text-sm text-slate-500">No alerts sent yet. Dispatch your first alert above.</p>
+              </div>
+            )}
           </div>
         </div>
       </div>

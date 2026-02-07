@@ -8,7 +8,6 @@ import {
   Newspaper,
   CloudRain,
   Shield,
-  TrendingUp,
   AlertTriangle,
   ExternalLink,
   Globe,
@@ -17,116 +16,10 @@ import {
   Droplets,
   Eye,
   Clock,
+  Loader2,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-
-// --- News Intelligence ---
-interface NewsItem {
-  id: string
-  title: string
-  source: string
-  publishedAt: string
-  severity: "info" | "warning" | "critical"
-  region: string
-  summary: string
-  url: string
-  aiConfidence: number
-}
-
-const newsItems: NewsItem[] = [
-  {
-    id: "N-001",
-    title: "IMD Issues Red Alert for Uttarakhand, Heavy Rainfall Expected",
-    source: "India Meteorological Department",
-    publishedAt: "30 mins ago",
-    severity: "critical",
-    region: "Uttarakhand",
-    summary: "The India Meteorological Department has issued a red alert for 5 districts in Uttarakhand. Extremely heavy rainfall (>204mm) expected in next 48 hours.",
-    url: "#",
-    aiConfidence: 0.95,
-  },
-  {
-    id: "N-002",
-    title: "Cyclone Formation in Bay of Bengal - Category 3 Expected",
-    source: "NOAA / IMD",
-    publishedAt: "2 hours ago",
-    severity: "critical",
-    region: "Bay of Bengal",
-    summary: "A deep depression in the Bay of Bengal is expected to intensify into a severe cyclonic storm within 24 hours. Likely to make landfall on Odisha-Andhra coast.",
-    url: "#",
-    aiConfidence: 0.88,
-  },
-  {
-    id: "N-003",
-    title: "Seismic Activity Detected Near Kutch Region",
-    source: "National Seismological Bureau",
-    publishedAt: "5 hours ago",
-    severity: "warning",
-    region: "Gujarat",
-    summary: "Series of micro-earthquakes (2.5-3.8 on Richter) detected. No tsunami risk. Monitoring continues.",
-    url: "#",
-    aiConfidence: 0.72,
-  },
-  {
-    id: "N-004",
-    title: "Brahmaputra River Levels Rising Above Danger Mark",
-    source: "Central Water Commission",
-    publishedAt: "8 hours ago",
-    severity: "warning",
-    region: "Assam",
-    summary: "Water levels at multiple monitoring stations exceeding danger marks. Flood alerts issued for 12 districts.",
-    url: "#",
-    aiConfidence: 0.91,
-  },
-  {
-    id: "N-005",
-    title: "Air Quality Index Deteriorating Across NCR",
-    source: "CPCB",
-    publishedAt: "12 hours ago",
-    severity: "info",
-    region: "Delhi NCR",
-    summary: "AQI reaching 'poor' category. Health advisory issued for sensitive groups. No disaster-level intervention required.",
-    url: "#",
-    aiConfidence: 0.65,
-  },
-]
-
-// --- Forecast ---
-interface ForecastEntry {
-  region: string
-  date: string
-  rainfall: number
-  windSpeed: number
-  temperature: number
-  humidity: number
-  disasterRisk: "low" | "moderate" | "high" | "extreme"
-  prediction: string
-}
-
-const forecasts: ForecastEntry[] = [
-  { region: "Uttarakhand", date: "Feb 8, 2026", rainfall: 180, windSpeed: 45, temperature: 12, humidity: 92, disasterRisk: "extreme", prediction: "Flash floods likely in Rishikesh-Haridwar belt" },
-  { region: "Odisha Coast", date: "Feb 9, 2026", rainfall: 220, windSpeed: 120, temperature: 28, humidity: 88, disasterRisk: "extreme", prediction: "Cyclone landfall expected, Category 3-4" },
-  { region: "Assam Plains", date: "Feb 8, 2026", rainfall: 95, windSpeed: 25, temperature: 26, humidity: 85, disasterRisk: "high", prediction: "River flooding in low-lying areas" },
-  { region: "Kerala Hills", date: "Feb 10, 2026", rainfall: 140, windSpeed: 30, temperature: 22, humidity: 90, disasterRisk: "high", prediction: "Landslide risk in Wayanad, Idukki" },
-  { region: "Gujarat", date: "Feb 8, 2026", rainfall: 5, windSpeed: 15, temperature: 32, humidity: 40, disasterRisk: "moderate", prediction: "Seismic monitoring, no major event predicted" },
-  { region: "Delhi NCR", date: "Feb 8, 2026", rainfall: 0, windSpeed: 8, temperature: 18, humidity: 65, disasterRisk: "low", prediction: "Poor AQI, no disaster-level event" },
-]
-
-// --- Risk Assessment ---
-interface RiskAssessmentData {
-  category: string
-  score: number
-  maxScore: number
-  icon: typeof Shield
-  factors: string[]
-}
-
-const riskAssessments: RiskAssessmentData[] = [
-  { category: "Flood Risk", score: 8.2, maxScore: 10, icon: Droplets, factors: ["Heavy rainfall forecast", "River levels above danger mark", "Saturated soil conditions"] },
-  { category: "Cyclone Risk", score: 7.5, maxScore: 10, icon: Wind, factors: ["Bay of Bengal depression", "Warm sea surface temp", "Wind shear favorable"] },
-  { category: "Earthquake Risk", score: 3.8, maxScore: 10, icon: TrendingUp, factors: ["Micro-seismic activity in Zone V", "No major plate movement", "Historical pattern analysis"] },
-  { category: "Landslide Risk", score: 6.9, maxScore: 10, icon: AlertTriangle, factors: ["Heavy rainfall in Western Ghats", "Deforestation impact", "Steep slope conditions"] },
-]
+import { useIntelligence, useRiskAssessment } from "@/lib/api-hooks"
 
 const newsSeverityColors: Record<string, string> = {
   info: "bg-blue-500/10 text-blue-400 border-blue-500/20",
@@ -148,11 +41,35 @@ const riskBgColors: Record<string, string> = {
   extreme: "bg-red-500",
 }
 
+// Risk assessment regions to query
+const riskRegions = [
+  { name: "Rishikesh", category: "Flood Risk", icon: Droplets },
+  { name: "Chennai", category: "Cyclone Risk", icon: Wind },
+  { name: "Kutch", category: "Earthquake Risk", icon: AlertTriangle },
+  { name: "Wayanad", category: "Landslide Risk", icon: Shield },
+]
+
 type IntelTab = "news" | "forecast" | "risk"
 
 export default function DisasterIntelligencePage() {
   const [activeTab, setActiveTab] = useState<IntelTab>("news")
   const [searchQuery, setSearchQuery] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
+
+  // Fetch from APIs
+  const { data: newsData, isLoading: newsLoading } = useIntelligence("news", debouncedSearch)
+  const { data: forecastData, isLoading: forecastLoading } = useIntelligence("forecast", debouncedSearch)
+
+  // Fetch risk for each region
+  const { data: rishikeshRisk } = useRiskAssessment("Rishikesh")
+  const { data: chennaiRisk } = useRiskAssessment("Chennai")
+  const { data: kutchRisk } = useRiskAssessment("Kutch")
+  const { data: wayanadRisk } = useRiskAssessment("Wayanad")
+  const riskResults = [rishikeshRisk, chennaiRisk, kutchRisk, wayanadRisk]
+
+  const handleSearch = () => {
+    setDebouncedSearch(searchQuery)
+  }
 
   const tabs: { id: IntelTab; label: string; icon: typeof Brain }[] = [
     { id: "news", label: "News Intelligence", icon: Newspaper },
@@ -172,9 +89,14 @@ export default function DisasterIntelligencePage() {
               placeholder="Search disaster intelligence... (e.g., Cyclone, Uttarakhand, Flood)"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               className="flex-1 bg-transparent text-sm text-emerald-50 placeholder:text-slate-500 focus:outline-none"
             />
-            <button type="button" className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-emerald-50 transition-colors hover:bg-emerald-700">
+            <button
+              type="button"
+              onClick={handleSearch}
+              className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-emerald-50 transition-colors hover:bg-emerald-700"
+            >
               Analyze
             </button>
           </div>
@@ -203,14 +125,37 @@ export default function DisasterIntelligencePage() {
         {/* News Intelligence */}
         {activeTab === "news" && (
           <div className="space-y-3">
-            {newsItems
-              .filter((n) => n.title.toLowerCase().includes(searchQuery.toLowerCase()) || n.region.toLowerCase().includes(searchQuery.toLowerCase()))
-              .map((news) => (
-                <div key={news.id} className="rounded-xl border border-border/50 bg-card/60 p-5 backdrop-blur-sm transition-colors hover:bg-card/80">
+            {newsLoading && (
+              <div className="flex items-center justify-center rounded-xl border border-border/50 bg-card/60 py-12">
+                <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+                <span className="ml-2 text-sm text-slate-400">Scanning intelligence sources...</span>
+              </div>
+            )}
+            {newsData &&
+              (newsData as Array<{
+                id: string
+                title: string
+                source: string
+                publishedAt: string
+                severity: string
+                region: string
+                summary: string
+                aiConfidence: number
+                tags: string[]
+              }>).map((news) => (
+                <div
+                  key={news.id}
+                  className="rounded-xl border border-border/50 bg-card/60 p-5 backdrop-blur-sm transition-colors hover:bg-card/80"
+                >
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase", newsSeverityColors[news.severity])}>
+                        <span
+                          className={cn(
+                            "rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase",
+                            newsSeverityColors[news.severity] ?? newsSeverityColors.info
+                          )}
+                        >
                           {news.severity}
                         </span>
                         <span className="flex items-center gap-1 text-[11px] text-slate-500">
@@ -228,11 +173,16 @@ export default function DisasterIntelligencePage() {
                         <span className="text-[11px] text-slate-500">Source: {news.source}</span>
                         <div className="flex items-center gap-1.5">
                           <Brain className="h-3 w-3 text-emerald-500" />
-                          <span className="text-[11px] text-emerald-400">AI Confidence: {(news.aiConfidence * 100).toFixed(0)}%</span>
+                          <span className="text-[11px] text-emerald-400">
+                            AI Confidence: {(news.aiConfidence * 100).toFixed(0)}%
+                          </span>
                         </div>
                       </div>
                     </div>
-                    <button type="button" className="shrink-0 rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-800/50 hover:text-slate-300">
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-800/50 hover:text-slate-300"
+                    >
                       <ExternalLink className="h-4 w-4" />
                       <span className="sr-only">Open link</span>
                     </button>
@@ -245,13 +195,30 @@ export default function DisasterIntelligencePage() {
         {/* Forecast */}
         {activeTab === "forecast" && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {forecasts
-              .filter((f) => f.region.toLowerCase().includes(searchQuery.toLowerCase()))
-              .map((forecast) => (
-                <div key={forecast.region} className="rounded-xl border border-border/50 bg-card/60 p-5 backdrop-blur-sm">
+            {forecastLoading && (
+              <div className="col-span-full flex items-center justify-center rounded-xl border border-border/50 bg-card/60 py-12">
+                <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+                <span className="ml-2 text-sm text-slate-400">Loading forecasts from Sentinel...</span>
+              </div>
+            )}
+            {forecastData &&
+              (forecastData as Array<{
+                region: string
+                date: string
+                rainfall: number
+                windSpeed: number
+                temperature: number
+                humidity: number
+                disasterRisk: string
+                prediction: string
+              }>).map((forecast) => (
+                <div
+                  key={forecast.region}
+                  className="rounded-xl border border-border/50 bg-card/60 p-5 backdrop-blur-sm"
+                >
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-bold text-emerald-50">{forecast.region}</h4>
-                    <span className={cn("text-xs font-bold uppercase", riskColors[forecast.disasterRisk])}>
+                    <span className={cn("text-xs font-bold uppercase", riskColors[forecast.disasterRisk] ?? "text-slate-400")}>
                       {forecast.disasterRisk}
                     </span>
                   </div>
@@ -298,8 +265,17 @@ export default function DisasterIntelligencePage() {
                   <div className="mt-3">
                     <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
                       <div
-                        className={cn("h-full rounded-full", riskBgColors[forecast.disasterRisk])}
-                        style={{ width: forecast.disasterRisk === "extreme" ? "90%" : forecast.disasterRisk === "high" ? "70%" : forecast.disasterRisk === "moderate" ? "45%" : "20%" }}
+                        className={cn("h-full rounded-full", riskBgColors[forecast.disasterRisk] ?? "bg-slate-600")}
+                        style={{
+                          width:
+                            forecast.disasterRisk === "extreme"
+                              ? "90%"
+                              : forecast.disasterRisk === "high"
+                                ? "70%"
+                                : forecast.disasterRisk === "moderate"
+                                  ? "45%"
+                                  : "20%",
+                        }}
                       />
                     </div>
                   </div>
@@ -311,26 +287,57 @@ export default function DisasterIntelligencePage() {
         {/* Risk Assessment */}
         {activeTab === "risk" && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {riskAssessments.map((assessment) => {
-              const pct = (assessment.score / assessment.maxScore) * 100
-              const color = pct >= 70 ? "bg-red-500" : pct >= 50 ? "bg-orange-500" : pct >= 30 ? "bg-yellow-500" : "bg-emerald-500"
-              const textColor = pct >= 70 ? "text-red-400" : pct >= 50 ? "text-orange-400" : pct >= 30 ? "text-yellow-400" : "text-emerald-400"
+            {riskRegions.map((region, idx) => {
+              const riskData = riskResults[idx] as {
+                overallRisk: number
+                riskLevel: string
+                factors: Record<string, number>
+                recommendation: string
+              } | undefined
+              const score = riskData?.overallRisk ?? 0
+              const pct = (score / 10) * 100
+              const color =
+                pct >= 70 ? "bg-red-500" : pct >= 50 ? "bg-orange-500" : pct >= 30 ? "bg-yellow-500" : "bg-emerald-500"
+              const textColor =
+                pct >= 70 ? "text-red-400" : pct >= 50 ? "text-orange-400" : pct >= 30 ? "text-yellow-400" : "text-emerald-400"
+
+              const RegionIcon = region.icon
+              const factors = riskData?.factors
+              const topFactors = factors
+                ? Object.entries(factors)
+                    .sort(([, a], [, b]) => b - a)
+                    .slice(0, 3)
+                    .map(([key, val]) => `${key.replace(/([A-Z])/g, " $1").trim()}: ${val.toFixed(1)}`)
+                : ["Loading..."]
+
               return (
-                <div key={assessment.category} className="rounded-xl border border-border/50 bg-card/60 p-5 backdrop-blur-sm">
+                <div
+                  key={region.name}
+                  className="rounded-xl border border-border/50 bg-card/60 p-5 backdrop-blur-sm"
+                >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800/50">
-                        <assessment.icon className="h-4 w-4 text-slate-400" />
+                        <RegionIcon className="h-4 w-4 text-slate-400" />
                       </div>
-                      <h4 className="text-sm font-bold text-emerald-50">{assessment.category}</h4>
+                      <div>
+                        <h4 className="text-sm font-bold text-emerald-50">{region.category}</h4>
+                        <p className="text-[10px] text-slate-500">{region.name}</p>
+                      </div>
                     </div>
-                    <span className={cn("text-2xl font-bold", textColor)}>{assessment.score.toFixed(1)}</span>
+                    <span className={cn("text-2xl font-bold", textColor)}>{score.toFixed(1)}</span>
                   </div>
                   <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
-                    <div className={cn("h-full rounded-full transition-all duration-500", color)} style={{ width: `${pct}%` }} />
+                    <div
+                      className={cn("h-full rounded-full transition-all duration-500", color)}
+                      style={{ width: `${pct}%` }}
+                    />
                   </div>
+                  {riskData && (
+                    <p className="mt-2 text-[11px] text-slate-400">{riskData.recommendation}</p>
+                  )}
                   <div className="mt-3 space-y-1.5">
-                    {assessment.factors.map((factor) => (
+                    {topFactors.map((factor) => (
                       <div key={factor} className="flex items-center gap-2 text-xs text-slate-400">
                         <span className="h-1 w-1 shrink-0 rounded-full bg-slate-600" />
                         {factor}
